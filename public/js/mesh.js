@@ -1074,12 +1074,26 @@ export class MeshStoreNode {
     const chunkHashes = [];
     const openPeers = this._getOpenPeers();
     let remoteStoredLocations = 0;
+    let persistedLocally = 0;
 
     for await (const chunk of streamFileChunks(file)) {
       chunkHashes.push(chunk.hash);
 
-      // Register live seed pointer (lazy slice on demand, 0 bytes used in IndexedDB)
-      if (!this.seededChunkMap.has(chunk.hash)) {
+      // Persist chunk in uploader's IndexedDB so refreshing/locking the phone doesn't lose data
+      if (!this.storage.hasChunk(chunk.hash)) {
+        const freeBytes = Math.max(0, this.quotaBytes - this.storage.usedBytes);
+        if (chunk.size <= freeBytes) {
+          try {
+            await this.storage.putChunk(chunk.hash, chunk.data);
+            persistedLocally++;
+          } catch {
+            // Fall back to in-memory seed pointer if IndexedDB write fails
+          }
+        }
+      }
+
+      // Register live seed pointer as fallback if not persisted locally
+      if (!this.storage.hasChunk(chunk.hash) && !this.seededChunkMap.has(chunk.hash)) {
         this.seededChunkMap.set(chunk.hash, {
           file,
           offset: chunk.index * CONFIG.CHUNK_SIZE,
@@ -1088,7 +1102,7 @@ export class MeshStoreNode {
         });
       }
 
-      // Announce seeded chunk to connected peers (usedBytes stays unchanged)
+      // Announce chunk to connected peers
       this._broadcastDC({
         type: 'chunk-have',
         hash: chunk.hash,
@@ -1097,7 +1111,7 @@ export class MeshStoreNode {
         chunkCount: this.getAnnouncedChunkHashes().length,
       });
 
-      // Push replicas to remote peers only (uploader keeps 0 B duplicate in IndexedDB)
+      // Push replicas to remote peers
       const targets = this._selectTargetNodes(chunk.size);
       const remoteTargets = targets.filter((t) => !t.isSelf && !t.entry.chunks.has(chunk.hash));
       if (remoteTargets.length > 0) {
@@ -1135,14 +1149,15 @@ export class MeshStoreNode {
     this._broadcastDC({ type: 'manifest-update', record });
 
     const totalAvgReplicas = ((remoteStoredLocations + chunkHashes.length) / chunkHashes.length).toFixed(1);
+    const localNote = persistedLocally > 0 ? `${persistedLocally}/${chunkHashes.length} chunk(s) saved locally` : 'seeded in memory';
     if (remoteStoredLocations === 0) {
       this.log(
-        `Seeded "${file.name}" directly from this device (0 B IndexedDB used). Keep this tab open until another device joins to replicate it.`,
-        'warn'
+        `Stored "${file.name}" (${localNote}). Sync/Heal will replicate it when another device connects.`,
+        persistedLocally === chunkHashes.length ? 'success' : 'warn'
       );
     } else {
       this.log(
-        `Seeded "${file.name}" (0 B IndexedDB on uploader, avg ${totalAvgReplicas}x total copies across ${openPeers.length + 1} device(s)).`,
+        `Uploaded "${file.name}" (${localNote}, avg ${totalAvgReplicas}x total copies across ${openPeers.length + 1} device(s)).`,
         'success'
       );
     }
