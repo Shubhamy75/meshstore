@@ -550,16 +550,8 @@ export class MeshStoreNode {
       entry.connectedAt = Date.now();
       this.log(`P2P link open with ${entry.name} (direct WebRTC).`, 'success');
 
-      // Exchange identity, manifest CRDT state, and chunk inventory
-      this._sendDC(entry, { type: 'hello', meta: this.getLocalMeta() });
-      this._sendDC(entry, {
-        type: 'manifest-sync',
-        records: Array.from(this.manifest.values()),
-      });
-      this._sendDC(entry, {
-        type: 'chunk-inventory',
-        hashes: this.getAnnouncedChunkHashes(),
-      });
+      // Exchange identity, manifest CRDT state, and chunk inventory (chunked under 16 KB/msg)
+      this._sendInitialSync(entry);
 
       this.emitChange();
     };
@@ -590,9 +582,49 @@ export class MeshStoreNode {
       }
     };
 
-    dc.onerror = () => {
-      // onclose handles cleanup
+    dc.onerror = (ev) => {
+      const msg = ev?.error?.message || ev?.message || '';
+      if (msg) this.log(`DataChannel error with ${entry.name}: ${msg}`, 'warn');
     };
+  }
+
+  _sendInitialSync(entry) {
+    this._sendDC(entry, { type: 'hello', meta: this.getLocalMeta() });
+
+    const BATCH = 150; // ~10 KB per JSON message — always safe for WebRTC SCTP limits
+
+    for (const rec of this.manifest.values()) {
+      const hashes = Array.isArray(rec.chunkHashes) ? rec.chunkHashes : [];
+      if (hashes.length <= BATCH) {
+        this._sendDC(entry, { type: 'manifest-sync', records: [rec] });
+      } else {
+        const syncId = randomId('ms');
+        const meta = { ...rec, chunkHashes: undefined };
+        const totalParts = Math.ceil(hashes.length / BATCH);
+        for (let p = 0; p < totalParts; p++) {
+          this._sendDC(entry, {
+            type: 'manifest-sync-part',
+            syncId,
+            part: p,
+            totalParts,
+            meta: p === 0 ? meta : undefined,
+            hashes: hashes.slice(p * BATCH, (p + 1) * BATCH),
+          });
+        }
+      }
+    }
+
+    const allHashes = this.getAnnouncedChunkHashes();
+    if (allHashes.length === 0) {
+      this._sendDC(entry, { type: 'chunk-inventory', hashes: [] });
+    } else {
+      for (let i = 0; i < allHashes.length; i += BATCH) {
+        this._sendDC(entry, {
+          type: i === 0 ? 'chunk-inventory' : 'chunk-inventory-add',
+          hashes: allHashes.slice(i, i + BATCH),
+        });
+      }
+    }
   }
 
   _activateRelayTransport(entry) {
@@ -603,15 +635,7 @@ export class MeshStoreNode {
     entry.connectedAt = Date.now();
     this.log(`Connected to ${entry.name} via pass-through relay (strict NAT fallback).`, 'warn');
 
-    this._sendDC(entry, { type: 'hello', meta: this.getLocalMeta() });
-    this._sendDC(entry, {
-      type: 'manifest-sync',
-      records: Array.from(this.manifest.values()),
-    });
-    this._sendDC(entry, {
-      type: 'chunk-inventory',
-      hashes: this.getAnnouncedChunkHashes(),
-    });
+    this._sendInitialSync(entry);
 
     this.emitChange();
   }
@@ -794,9 +818,46 @@ export class MeshStoreNode {
         break;
       }
 
+      case 'manifest-sync-part': {
+        const { syncId, part, totalParts, meta, hashes } = msg;
+        if (!syncId || !Array.isArray(hashes)) break;
+        if (!this._pendingManifestParts) this._pendingManifestParts = new Map();
+        let acc = this._pendingManifestParts.get(syncId);
+        if (!acc) {
+          acc = { meta: null, totalParts: totalParts || 1, parts: new Array(totalParts || 1), received: 0 };
+          this._pendingManifestParts.set(syncId, acc);
+        }
+        if (meta) acc.meta = meta;
+        if (acc.parts[part] === undefined) {
+          acc.parts[part] = hashes;
+          acc.received++;
+        }
+        if (acc.received >= acc.totalParts && acc.meta) {
+          this._pendingManifestParts.delete(syncId);
+          const fullRecord = { ...acc.meta, chunkHashes: acc.parts.flat() };
+          const res = await this.storage.mergeManifestRecord(fullRecord);
+          if (res.changed) {
+            this.manifest.set(fullRecord.id, res.record);
+            if (res.record.deleted) await this._runLocalGC();
+            this.log(`Synced large file record "${res.record.name}" from ${entry.name}.`);
+            this.emitChange();
+          }
+          this.reconcileAndHeal().catch(() => {});
+        }
+        break;
+      }
+
       case 'chunk-inventory': {
         const hashes = Array.isArray(msg.hashes) ? msg.hashes : [];
         entry.chunks = new Set(hashes);
+        this.emitChange();
+        this.reconcileAndHeal().catch(() => {});
+        break;
+      }
+
+      case 'chunk-inventory-add': {
+        const hashes = Array.isArray(msg.hashes) ? msg.hashes : [];
+        for (const h of hashes) entry.chunks.add(h);
         this.emitChange();
         this.reconcileAndHeal().catch(() => {});
         break;
