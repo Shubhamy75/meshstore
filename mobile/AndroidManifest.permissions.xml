@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Merge these entries into android/app/src/main/AndroidManifest.xml
+  after running: npx cap add android
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Network access for signaling server and WebRTC peers -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Foreground Service (Android 9+ and Android 14+ dataSync type) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Keep CPU awake while maintaining background P2P storage -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Required on Android 13+ (API 33+) to show the persistent notification -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Optional: prompt user to exempt MeshStore from aggressive battery optimization -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application>
+        <!-- Place inside the existing <application> tag -->
+        <service
+            android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+</manifest>

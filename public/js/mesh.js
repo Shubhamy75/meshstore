@@ -138,6 +138,7 @@ export class MeshStoreNode {
     await this._reloadManifest();
 
     this.connectSignaling();
+    this._setupLifecycleListeners();
 
     if (this.healTimer) clearInterval(this.healTimer);
     this.healTimer = setInterval(() => {
@@ -153,6 +154,50 @@ export class MeshStoreNode {
     this.manifest.clear();
     for (const r of records) {
       this.manifest.set(r.id, r);
+    }
+  }
+
+  _setupLifecycleListeners() {
+    if (this._lifecycleBound) return;
+    this._lifecycleBound = true;
+    this._wakeLock = null;
+    this._activeTransfers = 0;
+
+    const handleResume = () => {
+      if (this.destroyed || document.visibilityState === 'hidden') return;
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+        clearTimeout(this.reconnectTimer);
+        this.connectSignaling();
+      } else if (this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      }
+      this.reconcileAndHeal().catch(() => {});
+      if (this._activeTransfers > 0) this._acquireWakeLock();
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleResume);
+    window.addEventListener('pageshow', handleResume);
+  }
+
+  async _acquireWakeLock() {
+    this._activeTransfers = (this._activeTransfers || 0) + 1;
+    if (this._wakeLock || typeof navigator === 'undefined' || !navigator.wakeLock) return;
+    try {
+      this._wakeLock = await navigator.wakeLock.request('screen');
+      this._wakeLock.addEventListener('release', () => {
+        this._wakeLock = null;
+      });
+    } catch {
+      // Unsupported or blocked (e.g. low battery / background tab)
+    }
+  }
+
+  _releaseWakeLock() {
+    this._activeTransfers = Math.max(0, (this._activeTransfers || 0) - 1);
+    if (this._activeTransfers === 0 && this._wakeLock) {
+      this._wakeLock.release().catch(() => {});
+      this._wakeLock = null;
     }
   }
 
@@ -1170,6 +1215,15 @@ export class MeshStoreNode {
 
   async uploadFile(file, onProgress) {
     if (!file) return null;
+    await this._acquireWakeLock();
+    try {
+      return await this._uploadFileInner(file, onProgress);
+    } finally {
+      this._releaseWakeLock();
+    }
+  }
+
+  async _uploadFileInner(file, onProgress) {
 
     const fileId = randomId('file');
     const totalChunks = Math.max(1, Math.ceil(file.size / CONFIG.CHUNK_SIZE));
@@ -1273,6 +1327,15 @@ export class MeshStoreNode {
   }
 
   async retrieveFile(fileId, onProgress) {
+    await this._acquireWakeLock();
+    try {
+      return await this._retrieveFileInner(fileId, onProgress);
+    } finally {
+      this._releaseWakeLock();
+    }
+  }
+
+  async _retrieveFileInner(fileId, onProgress) {
     const record = this.manifest.get(fileId);
     if (!record || record.deleted) {
       throw new Error('File not found or has been deleted.');

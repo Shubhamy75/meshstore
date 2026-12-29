@@ -1,0 +1,15 @@
+{
+  "name": "meshstore-desktop-peer",
+  "version": "1.0.0",
+  "description": "Zero-dependency always-on background storage peer daemon for MeshStore",
+  "type": "module",
+  "main": "peer.js",
+  "scripts": {
+    "start": "node peer.js",
+    "check": "node --check peer.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}

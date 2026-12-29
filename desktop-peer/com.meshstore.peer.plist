@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.meshstore.peer</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>/Users/REPLACE_USER/work/meshstore/desktop-peer/peer.js</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MESH_URL</key>
+    <string>ws://127.0.0.1:8787</string>
+    <key>MESH_ROOM</key>
+    <string>default</string>
+    <key>MESH_NAME</key>
+    <string>Mac-Daemon</string>
+    <key>MESH_DATA_DIR</key>
+    <string>/Users/REPLACE_USER/.meshstore-peer</string>
+    <key>MESH_QUOTA_MB</key>
+    <string>2048</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/Users/REPLACE_USER/.meshstore-peer/stdout.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/REPLACE_USER/.meshstore-peer/stderr.log</string>
+</dict>
+</plist>

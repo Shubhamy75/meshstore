@@ -1,0 +1,11 @@
+{
+  "appId": "com.meshstore.app",
+  "appName": "MeshStore",
+  "webDir": "../public",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "automatic"
+  }
+}
