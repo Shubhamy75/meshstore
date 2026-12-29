@@ -617,7 +617,7 @@ export class MeshStoreNode {
 
   _sendDC(entry, obj) {
     if (!entry) return false;
-    if (entry.dc && entry.dc.readyState === 'open') {
+    if (entry.transport !== 'relay' && entry.dc && entry.dc.readyState === 'open') {
       try {
         entry.dc.send(JSON.stringify(obj));
         return true;
@@ -664,7 +664,7 @@ export class MeshStoreNode {
     const bytes = new Uint8Array(arrayBuffer);
     const frameSize = CONFIG.FRAME_SIZE;
 
-    if (entry.dc && entry.dc.readyState === 'open') {
+    if (entry.transport !== 'relay' && entry.dc && entry.dc.readyState === 'open') {
       const dc = entry.dc;
       for (let offset = 0; offset < bytes.byteLength; offset += frameSize) {
         await this._waitForDrain(dc);
@@ -798,7 +798,12 @@ export class MeshStoreNode {
       case 'chunk-request': {
         const { reqId, hash } = msg;
         if (!reqId || !hash) break;
-        const found = await this.getLocalOrSeededChunk(hash);
+        let found = null;
+        try {
+          found = await this.getLocalOrSeededChunk(hash);
+        } catch {
+          found = null;
+        }
         if (!found) {
           this._sendDC(entry, { type: 'chunk-missing', reqId, hash });
           break;
@@ -808,7 +813,7 @@ export class MeshStoreNode {
         try {
           await this._sendBinaryChunk(entry, BINARY_KIND_RESPONSE, reqId, data);
         } catch {
-          // peer likely dropped
+          this._sendDC(entry, { type: 'chunk-missing', reqId, hash });
         }
         break;
       }
@@ -817,8 +822,12 @@ export class MeshStoreNode {
         const pending = this.pendingRequests.get(msg.reqId);
         if (pending) {
           pending.size = msg.size;
-          pending.received = 0;
-          pending.chunks = [];
+          if (pending.received >= pending.size) {
+            clearTimeout(pending.timer);
+            this.pendingRequests.delete(msg.reqId);
+            const full = concatUint8Arrays(pending.chunks, pending.received);
+            pending.resolve(full);
+          }
         }
         break;
       }
