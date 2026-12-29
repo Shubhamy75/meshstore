@@ -325,8 +325,17 @@ export class MeshStoreNode {
   _handleSignalingMessage(msg) {
     if (msg.type === 'welcome') {
       const list = msg.peers || [];
+      const activeIds = new Set(list.map((p) => p.peerId));
+      for (const peerId of Array.from(this.peers.keys())) {
+        if (!activeIds.has(peerId)) {
+          this._removePeer(peerId, true);
+        }
+      }
       this.log(`Joined room "${msg.room}" — ${list.length + 1} device(s) online.`);
       for (const p of list) {
+        if (this.peers.has(p.peerId)) {
+          this._removePeer(p.peerId, true);
+        }
         this._ensurePeer(p.peerId, p.name, p.meta, true);
       }
       this.emitChange();
@@ -336,6 +345,9 @@ export class MeshStoreNode {
     if (msg.type === 'peer-joined') {
       const p = msg.peer;
       if (p && p.peerId !== this.peerId) {
+        if (this.peers.has(p.peerId)) {
+          this._removePeer(p.peerId, true);
+        }
         this.log(`Device joined: ${p.name} (${p.peerId.slice(-4)})`, 'info');
         this._ensurePeer(p.peerId, p.name, p.meta, true);
         this.emitChange();
@@ -372,7 +384,9 @@ export class MeshStoreNode {
       const from = msg.from;
       if (!from || !msg.payload) return;
       const entry = this._ensurePeer(from, `Peer-${from.slice(-4)}`, {}, false);
-      if (entry.transport !== 'webrtc' && entry.state !== 'open') {
+      if (entry.transport !== 'relay') {
+        clearTimeout(entry.relayTimer);
+        entry.transport = 'none';
         this._activateRelayTransport(entry);
       }
       this._handleDCMessage(entry, msg.payload);
@@ -581,7 +595,7 @@ export class MeshStoreNode {
     this.emitChange();
   }
 
-  _removePeer(peerId) {
+  _removePeer(peerId, silent = false) {
     const entry = this.peers.get(peerId);
     if (!entry) return;
     clearTimeout(entry.relayTimer);
@@ -602,11 +616,13 @@ export class MeshStoreNode {
       }
     }
 
-    this.log(`Device disconnected: ${entry.name}. Checking replicas for auto-healing...`, 'warn');
-    this.emitChange();
+    if (!silent) {
+      this.log(`Device disconnected: ${entry.name}. Checking replicas for auto-healing...`, 'warn');
+      this.emitChange();
 
-    // Immediately trigger self-healing when a peer disconnects
-    setTimeout(() => this.reconcileAndHeal().catch(() => {}), 350);
+      // Immediately trigger self-healing when a peer disconnects
+      setTimeout(() => this.reconcileAndHeal().catch(() => {}), 350);
+    }
   }
 
   _closeAllPeers() {
