@@ -67,13 +67,27 @@
             <input id="file-input" type="file" multiple hidden />
             <input id="folder-input" type="file" webkitdirectory directory multiple hidden />
             <div class="dropzone-icon" aria-hidden="true">↑</div>
-            <div class="dropzone-title">Drop files here, <button id="browse-btn" type="button" class="link-btn">browse files</button>, or <button id="folder-btn" type="button" class="link-btn">add folder</button></div>
+            <div class="dropzone-title">Drop files here to upload to <span id="active-folder-label" class="folder-target-label">All Files</span></div>
+            <div class="dropzone-actions">
+              <button id="browse-btn" type="button" class="btn btn-primary btn-sm">Upload Files</button>
+              <button id="folder-btn" type="button" class="btn btn-ghost btn-sm">📁 Upload Folder</button>
+              <button id="new-folder-btn" type="button" class="btn btn-ghost btn-sm">+ New Folder</button>
+            </div>
             <div class="dropzone-hint">Files are compressed (when smaller), split into 128 KB SHA-256 chunks, and replicated over WebRTC P2P. Nothing is stored on the server.</div>
           </div>
 
-          <div class="upload-opts">
-            <input id="upload-folder-input" type="text" placeholder="Folder (optional, e.g. Photos/2026)" maxlength="80" />
-            <input id="upload-password-input" type="password" placeholder="Password protect (optional)" autocomplete="new-password" />
+          <div class="protect-bar">
+            <label class="protect-toggle">
+              <input id="protect-toggle" type="checkbox" />
+              <span>🔒 Protect uploads with a password</span>
+            </label>
+            <div id="protect-fields" class="protect-fields hidden">
+              <div class="password-input-wrap">
+                <input id="upload-password-input" type="password" placeholder="Enter password to lock uploaded files" autocomplete="new-password" />
+                <button id="toggle-upload-pw" type="button" class="btn btn-ghost btn-sm">Show</button>
+              </div>
+              <div class="protect-hint">Encrypted with AES-256-GCM before upload. Anyone viewing/downloading will need this password.</div>
+            </div>
           </div>
 
           <div id="upload-progress-wrap" class="progress-wrap hidden">
@@ -94,6 +108,8 @@
               <button id="heal-btn" class="btn btn-ghost btn-sm" title="Trigger replica reconciliation">Sync / Heal</button>
             </div>
           </div>
+
+          <div id="folder-bar" class="folder-bar hidden"></div>
 
           <div id="files-empty" class="empty-state">
             No files in this storage pool yet. Upload a file above — open this same link on another device or tab to watch it replicate in real time.
@@ -195,6 +211,54 @@
         </div>
         <div class="qr-note">
           <strong>Remote (4G/5G / different Wi-Fi):</strong> Run <code>cloudflared tunnel --url http://localhost:3000</code> and open the generated <code>https://</code> link.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Folder Modal -->
+  <div id="folder-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="folder-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="folder-modal-title">Create Folder</h3>
+          <p class="modal-meta">Organize uploads into a folder (e.g. Photos or Work/2026).</p>
+        </div>
+        <div class="modal-actions">
+          <button id="folder-modal-close" class="btn btn-ghost btn-sm">Cancel</button>
+        </div>
+      </div>
+      <div class="modal-body modal-form-body">
+        <input id="new-folder-name" type="text" placeholder="Folder name" maxlength="80" />
+        <div class="modal-form-actions">
+          <button id="folder-modal-create" class="btn btn-primary btn-sm">Create &amp; Select</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Password Unlock Modal -->
+  <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="password-modal-title">🔒 Unlock Protected File</h3>
+          <p id="password-modal-subtitle" class="modal-meta">Enter the password to decrypt this file.</p>
+        </div>
+        <div class="modal-actions">
+          <button id="password-modal-close" class="btn btn-ghost btn-sm">Cancel</button>
+        </div>
+      </div>
+      <div class="modal-body modal-form-body">
+        <div class="password-input-wrap">
+          <input id="unlock-password-input" type="password" placeholder="Enter password" autocomplete="current-password" />
+          <button id="toggle-unlock-pw" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+        <p id="password-modal-error" class="modal-error hidden"></p>
+        <div class="modal-form-actions">
+          <button id="password-modal-submit" class="btn btn-primary btn-sm">Unlock</button>
         </div>
       </div>
     </div>

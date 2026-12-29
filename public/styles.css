@@ -754,26 +754,106 @@ input[type="range"] {
   cursor: not-allowed;
 }
 
-/* Upload folder & password row */
-.upload-opts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+/* Dropzone action toolbar */
+.dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+  margin: 12px 0 8px;
+}
+
+.folder-target-label {
+  color: #a5b4fc;
+  font-weight: 600;
+}
+
+/* Password protect bar */
+.protect-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.protect-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.protect-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.protect-fields {
   margin-top: 10px;
 }
 
-.upload-opts input {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
+.password-input-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
-.upload-opts input:focus {
-  border-color: var(--accent);
+.password-input-wrap input {
+  flex: 1;
+}
+
+.protect-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* Folder filter strip */
+.folder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.folder-tab {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.folder-tab.active {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(99, 102, 241, 0.55);
+  color: #e0e7ff;
+}
+
+.modal-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modal-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
 }
 
 .folder-chip {
@@ -787,12 +867,6 @@ input[type="range"] {
   background: rgba(245, 158, 11, 0.16);
   border: 1px solid rgba(245, 158, 11, 0.4);
   color: #fde68a;
-}
-
-@media (max-width: 560px) {
-  .upload-opts {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Toast notifications */

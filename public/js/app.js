@@ -22,10 +22,26 @@ const els = {
   dropzone: $('dropzone'),
   browseBtn: $('browse-btn'),
   folderBtn: $('folder-btn'),
+  newFolderBtn: $('new-folder-btn'),
+  activeFolderLabel: $('active-folder-label'),
+  folderBar: $('folder-bar'),
   fileInput: $('file-input'),
   folderInput: $('folder-input'),
-  uploadFolderInput: $('upload-folder-input'),
+  protectToggle: $('protect-toggle'),
+  protectFields: $('protect-fields'),
   uploadPasswordInput: $('upload-password-input'),
+  toggleUploadPw: $('toggle-upload-pw'),
+  folderModal: $('folder-modal'),
+  folderModalClose: $('folder-modal-close'),
+  folderModalCreate: $('folder-modal-create'),
+  newFolderName: $('new-folder-name'),
+  passwordModal: $('password-modal'),
+  passwordModalSubtitle: $('password-modal-subtitle'),
+  passwordModalClose: $('password-modal-close'),
+  passwordModalSubmit: $('password-modal-submit'),
+  passwordModalError: $('password-modal-error'),
+  unlockPasswordInput: $('unlock-password-input'),
+  toggleUnlockPw: $('toggle-unlock-pw'),
   progressWrap: $('upload-progress-wrap'),
   progressLabel: $('upload-progress-label'),
   progressPct: $('upload-progress-pct'),
@@ -58,6 +74,9 @@ const els = {
 };
 
 let currentPreview = { url: null, name: '' };
+let activeFolder = '';
+const customFolders = new Set();
+let lastSnapshot = null;
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (ch) => {
@@ -193,8 +212,34 @@ function render(snapshot) {
     })
     .join('');
 
-  // Files
-  const files = snapshot.files || [];
+  // Files + Folders
+  lastSnapshot = snapshot;
+  const allFiles = snapshot.files || [];
+  const folderSet = new Set(customFolders);
+  for (const f of allFiles) {
+    if (f.folder) folderSet.add(f.folder);
+  }
+  const sortedFolders = Array.from(folderSet).sort((a, b) => a.localeCompare(b));
+  if (els.activeFolderLabel) {
+    els.activeFolderLabel.textContent = activeFolder ? `📁 ${activeFolder}` : 'All Files';
+  }
+  if (els.folderBar) {
+    if (sortedFolders.length === 0) {
+      els.folderBar.classList.add('hidden');
+      els.folderBar.innerHTML = '';
+    } else {
+      els.folderBar.classList.remove('hidden');
+      const tabs = ['<button type="button" class="folder-tab ' + (!activeFolder ? 'active' : '') + '" data-folder="">All (' + allFiles.length + ')</button>']
+        .concat(sortedFolders.map((name) => {
+          const count = allFiles.filter((f) => f.folder === name).length;
+          const activeCls = activeFolder === name ? 'active' : '';
+          return `<button type="button" class="folder-tab ${activeCls}" data-folder="${escapeHtml(name)}">📁 ${escapeHtml(name)} (${count})</button>`;
+        }));
+      els.folderBar.innerHTML = tabs.join('');
+    }
+  }
+
+  const files = activeFolder ? allFiles.filter((f) => f.folder === activeFolder) : allFiles;
   els.filesCount.textContent = String(files.length);
   els.filesEmpty.classList.toggle('hidden', files.length > 0);
   els.filesList.innerHTML = files
@@ -259,14 +304,19 @@ async function handleFiles(fileList) {
   const files = Array.from(fileList || []);
   if (files.length === 0) return;
 
-  const customFolder = (els.uploadFolderInput?.value || '').replace(/^\/+|\/+$/g, '').trim();
-  const password = (els.uploadPasswordInput?.value || '').trim();
+  const password = els.protectToggle?.checked ? (els.uploadPasswordInput?.value || '').trim() : '';
+  if (els.protectToggle?.checked && !password) {
+    showToast('Enter a password or uncheck "Protect uploads".', 'error');
+    els.uploadPasswordInput?.focus();
+    return;
+  }
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const rel = file.webkitRelativePath || '';
     const relFolder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-    const folder = relFolder || customFolder;
+    const folder = relFolder || activeFolder;
+    if (folder) customFolders.add(folder);
     try {
       await node.uploadFile(
         file,
@@ -282,6 +332,119 @@ async function handleFiles(fileList) {
     }
   }
   hideProgress();
+}
+
+function togglePwVisibility(input, btn) {
+  if (!input || !btn) return;
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? 'Show' : 'Hide';
+}
+
+els.protectToggle?.addEventListener('change', () => {
+  const on = els.protectToggle.checked;
+  els.protectFields?.classList.toggle('hidden', !on);
+  if (on) els.uploadPasswordInput?.focus();
+});
+
+els.toggleUploadPw?.addEventListener('click', () => {
+  togglePwVisibility(els.uploadPasswordInput, els.toggleUploadPw);
+});
+
+els.toggleUnlockPw?.addEventListener('click', () => {
+  togglePwVisibility(els.unlockPasswordInput, els.toggleUnlockPw);
+});
+
+function openFolderModal() {
+  els.newFolderName.value = '';
+  els.folderModal?.classList.remove('hidden');
+  setTimeout(() => els.newFolderName?.focus(), 30);
+}
+
+function closeFolderModal() {
+  els.folderModal?.classList.add('hidden');
+}
+
+function createFolderFromModal() {
+  const name = (els.newFolderName?.value || '').replace(/^\/+|\/+$/g, '').trim();
+  if (!name) {
+    showToast('Enter a folder name.', 'error');
+    return;
+  }
+  customFolders.add(name);
+  activeFolder = name;
+  closeFolderModal();
+  if (lastSnapshot) render(lastSnapshot);
+  showToast(`Switched to folder "${name}"`, 'success');
+}
+
+els.newFolderBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openFolderModal();
+});
+els.folderModalClose?.addEventListener('click', closeFolderModal);
+els.folderModal?.querySelector('.modal-backdrop')?.addEventListener('click', closeFolderModal);
+els.folderModalCreate?.addEventListener('click', createFolderFromModal);
+els.newFolderName?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') createFolderFromModal();
+});
+
+els.folderBar?.addEventListener('click', (e) => {
+  const tab = e.target.closest('.folder-tab');
+  if (!tab) return;
+  activeFolder = tab.dataset.folder || '';
+  if (lastSnapshot) render(lastSnapshot);
+});
+
+function promptUnlockPassword(fileName, errorMsg = '') {
+  return new Promise((resolve) => {
+    if (!els.passwordModal) {
+      resolve(null);
+      return;
+    }
+    els.passwordModalSubtitle.textContent = `Enter password to unlock "${fileName}".`;
+    els.unlockPasswordInput.value = '';
+    els.unlockPasswordInput.type = 'password';
+    if (els.toggleUnlockPw) els.toggleUnlockPw.textContent = 'Show';
+    if (errorMsg) {
+      els.passwordModalError.textContent = errorMsg;
+      els.passwordModalError.classList.remove('hidden');
+    } else {
+      els.passwordModalError.classList.add('hidden');
+    }
+    els.passwordModal.classList.remove('hidden');
+    setTimeout(() => els.unlockPasswordInput?.focus(), 30);
+
+    const cleanup = () => {
+      els.passwordModal.classList.add('hidden');
+      els.passwordModalSubmit.removeEventListener('click', onSubmit);
+      els.passwordModalClose.removeEventListener('click', onCancel);
+      els.passwordModal.querySelector('.modal-backdrop')?.removeEventListener('click', onCancel);
+      els.unlockPasswordInput.removeEventListener('keydown', onKey);
+    };
+    const onSubmit = () => {
+      const val = els.unlockPasswordInput.value.trim();
+      if (!val) {
+        els.passwordModalError.textContent = 'Please enter a password.';
+        els.passwordModalError.classList.remove('hidden');
+        return;
+      }
+      cleanup();
+      resolve(val);
+    };
+    const onCancel = () => {
+      cleanup();
+      resolve(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Enter') onSubmit();
+      if (e.key === 'Escape') onCancel();
+    };
+    els.passwordModalSubmit.addEventListener('click', onSubmit);
+    els.passwordModalClose.addEventListener('click', onCancel);
+    els.passwordModal.querySelector('.modal-backdrop')?.addEventListener('click', onCancel);
+    els.unlockPasswordInput.addEventListener('keydown', onKey);
+  });
 }
 
 els.browseBtn.addEventListener('click', (e) => {
@@ -324,6 +487,13 @@ els.dropzone.addEventListener('drop', (e) => {
 // --- File Actions (View / Download / Delete) ---
 
 els.filesList.addEventListener('click', async (e) => {
+  const folderChip = e.target.closest('.folder-chip');
+  if (folderChip && folderChip.dataset.folder) {
+    activeFolder = folderChip.dataset.folder;
+    if (lastSnapshot) render(lastSnapshot);
+    return;
+  }
+
   const btn = e.target.closest('button[data-action]');
   if (!btn) return;
   const row = btn.closest('.file-row');
@@ -338,13 +508,15 @@ els.filesList.addEventListener('click', async (e) => {
     return;
   }
 
+  const fileName = row.querySelector('.file-name')?.textContent || 'file';
+
   if (action === 'download') {
     const isEncrypted = row.dataset.encrypted === '1';
     let password = '';
     if (isEncrypted) {
-      const entered = prompt('Enter password to decrypt and download this file:');
+      const entered = await promptUnlockPassword(fileName);
       if (entered === null) return;
-      password = entered.trim();
+      password = entered;
     }
     try {
       btn.disabled = true;
@@ -375,9 +547,9 @@ els.filesList.addEventListener('click', async (e) => {
     const isEncrypted = row.dataset.encrypted === '1';
     let password = '';
     if (isEncrypted) {
-      const entered = prompt('Enter password to unlock and preview this file:');
+      const entered = await promptUnlockPassword(fileName);
       if (entered === null) return;
-      password = entered.trim();
+      password = entered;
     }
     try {
       btn.disabled = true;
