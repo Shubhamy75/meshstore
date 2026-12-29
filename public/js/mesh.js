@@ -1,6 +1,6 @@
 import { CONFIG, randomId, detectDeviceName } from './config.js';
 import { LocalStorageEngine } from './storage.js';
-import { streamFileChunks, verifyChunk, reassembleBlob } from './chunker.js';
+import { streamFileChunks, verifyChunk, reassembleBlob, compressIfSmaller, decompressBlob } from './chunker.js';
 
 const BINARY_KIND_RESPONSE = 1;
 const BINARY_KIND_PUT = 2;
@@ -1226,18 +1226,22 @@ export class MeshStoreNode {
   async _uploadFileInner(file, onProgress) {
 
     const fileId = randomId('file');
-    const totalChunks = Math.max(1, Math.ceil(file.size / CONFIG.CHUNK_SIZE));
-    this.log(`Seeding "${file.name}" (${file.size} B, ${totalChunks} chunk${totalChunks === 1 ? '' : 's'}) directly from disk (0 B local cache)...`);
+    const { blob: payloadBlob, compression } = await compressIfSmaller(file);
+    const totalChunks = Math.max(1, Math.ceil(payloadBlob.size / CONFIG.CHUNK_SIZE));
+    const compressNote = compression
+      ? ` — gzip compressed ${file.size} B → ${payloadBlob.size} B (${Math.round((1 - payloadBlob.size / file.size) * 100)}% saved)`
+      : '';
+    this.log(`Uploading "${file.name}" (${payloadBlob.size} B, ${totalChunks} chunk${totalChunks === 1 ? '' : 's'}${compressNote})...`);
 
-    // Zero-copy: register file handle so this device serves chunks directly without consuming IndexedDB quota
-    this.seededFiles.set(fileId, file);
+    // Register file handle so this device can serve chunks if local quota is full
+    this.seededFiles.set(fileId, payloadBlob);
 
     const chunkHashes = [];
     const openPeers = this._getOpenPeers();
     let remoteStoredLocations = 0;
     let persistedLocally = 0;
 
-    for await (const chunk of streamFileChunks(file)) {
+    for await (const chunk of streamFileChunks(payloadBlob)) {
       chunkHashes.push(chunk.hash);
 
       // Persist chunk in uploader's IndexedDB so refreshing/locking the phone doesn't lose data
@@ -1256,7 +1260,7 @@ export class MeshStoreNode {
       // Register live seed pointer as fallback if not persisted locally
       if (!this.storage.hasChunk(chunk.hash) && !this.seededChunkMap.has(chunk.hash)) {
         this.seededChunkMap.set(chunk.hash, {
-          file,
+          file: payloadBlob,
           offset: chunk.index * CONFIG.CHUNK_SIZE,
           length: chunk.size,
           fileId,
@@ -1296,6 +1300,8 @@ export class MeshStoreNode {
       id: fileId,
       name: file.name,
       size: file.size,
+      storedSize: payloadBlob.size,
+      compression: compression || null,
       mime: file.type || 'application/octet-stream',
       chunkHashes,
       updatedAt: Date.now(),
@@ -1403,7 +1409,10 @@ export class MeshStoreNode {
     const workers = Array.from({ length: Math.min(CONCURRENCY, hashes.length) }, () => worker());
     await Promise.all(workers);
 
-    const blob = reassembleBlob(buffers, record.mime);
+    let blob = reassembleBlob(buffers, record.compression === 'gzip' ? 'application/gzip' : record.mime);
+    if (record.compression === 'gzip') {
+      blob = await decompressBlob(blob, record.mime);
+    }
     return {
       blob,
       record,

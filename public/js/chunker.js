@@ -171,3 +171,43 @@ export async function verifyChunk(expectedHash, arrayBuffer) {
 export function reassembleBlob(buffers, mime = 'application/octet-stream') {
   return new Blob(buffers, { type: mime || 'application/octet-stream' });
 }
+
+const INCOMPRESSIBLE_EXT_RE = /\.(jpe?g|png|gif|webp|heic|heif|avif|mp4|mov|mkv|webm|avi|mp3|aac|m4a|ogg|flac|zip|gz|tgz|bz2|xz|7z|rar|woff2?)$/i;
+const INCOMPRESSIBLE_MIME_RE = /^(image\/(jpeg|png|gif|webp|heic|heif|avif)|video\/|audio\/(mpeg|mp4|aac|ogg|webm|flac)|application\/(zip|gzip|x-gzip|x-bzip2|x-xz|x-7z-compressed|x-rar-compressed))/i;
+
+/**
+ * Losslessly gzip-compress a File/Blob when supported and beneficial (>2% smaller).
+ * Skips already-compressed formats (JPEG, PNG, MP4, HEIC, ZIP, etc.) for speed.
+ */
+export async function compressIfSmaller(file) {
+  if (typeof CompressionStream !== 'function' || !file || file.size < 1024) {
+    return { blob: file, compression: null };
+  }
+  const mime = file.type || '';
+  const name = file.name || '';
+  if (INCOMPRESSIBLE_MIME_RE.test(mime) || INCOMPRESSIBLE_EXT_RE.test(name)) {
+    return { blob: file, compression: null };
+  }
+  try {
+    const stream = file.stream().pipeThrough(new CompressionStream('gzip'));
+    const compressedBlob = await new Response(stream).blob();
+    if (compressedBlob.size > 0 && compressedBlob.size < file.size * 0.98) {
+      return { blob: compressedBlob, compression: 'gzip' };
+    }
+  } catch {
+    // Fall back silently to uncompressed upload
+  }
+  return { blob: file, compression: null };
+}
+
+/**
+ * Decompress a gzip-compressed Blob back to its original bytes and MIME type.
+ */
+export async function decompressBlob(blob, mime = 'application/octet-stream') {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('Browser does not support DecompressionStream (gzip)');
+  }
+  const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
+  const raw = await new Response(stream).arrayBuffer();
+  return new Blob([raw], { type: mime || 'application/octet-stream' });
+}
