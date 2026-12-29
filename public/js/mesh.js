@@ -1202,8 +1202,9 @@ export class MeshStoreNode {
     const sources = new Map(); // deviceName -> chunk count
     let completed = 0;
 
-    // Fetch chunks with bounded parallelism (much faster for preview & download)
-    const CONCURRENCY = 4;
+    // Fetch chunks with bounded parallelism (12 on direct WebRTC to saturate LAN, 4 on relay)
+    const hasRelayOnly = this._getOpenPeers().every((p) => p.transport === 'relay');
+    const CONCURRENCY = hasRelayOnly ? 4 : 12;
     let nextIndex = 0;
 
     const worker = async () => {
@@ -1228,12 +1229,11 @@ export class MeshStoreNode {
           data = fetched.data;
           sourceName = fetched.fromPeer;
 
-          // Opportunistically cache locally if mirror mode and quota allows
+          // Opportunistically cache locally in the background so IndexedDB writes don't throttle LAN speed
           if (!this.storage.hasChunk(hash)) {
             const freeBytes = Math.max(0, this.quotaBytes - this.storage.usedBytes);
             if (this.replicationMode === 'mirror' && data.byteLength <= freeBytes) {
-              try {
-                await this.storage.putChunk(hash, data);
+              this.storage.putChunk(hash, data).then(() => {
                 this._broadcastDC({
                   type: 'chunk-have',
                   hash,
@@ -1241,9 +1241,7 @@ export class MeshStoreNode {
                   usedBytes: this.storage.usedBytes,
                   chunkCount: this.getAnnouncedChunkHashes().length,
                 });
-              } catch {
-                // ignore cache write failure; download still succeeds
-              }
+              }).catch(() => {});
             }
           }
         }
