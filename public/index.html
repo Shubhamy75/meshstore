@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeshStore — P2P Distributed Storage</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-mark" aria-hidden="true">M</div>
+        <div>
+          <h1>MeshStore</h1>
+          <p class="subtitle">Zero-server WebRTC P2P distributed storage</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="room-box">
+          <label for="room-input">Pool</label>
+          <input id="room-input" type="text" maxlength="64" value="default" placeholder="room name" />
+          <button id="room-join-btn" class="btn btn-ghost btn-sm">Join</button>
+          <button id="qr-btn" class="btn btn-primary btn-sm" title="Scan QR code to connect a phone">QR Join</button>
+          <button id="copy-link-btn" class="btn btn-ghost btn-sm" title="Copy URL to connect another device">Copy Link</button>
+        </div>
+
+        <div id="mesh-badge" class="status-badge online">
+          <span class="dot"></span>
+          <span id="mesh-badge-text">Starting...</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Cluster Metrics -->
+    <section class="metrics-grid">
+      <div class="metric-card">
+        <span class="metric-label">Online Devices</span>
+        <span id="metric-devices" class="metric-value">1</span>
+        <span id="metric-ws" class="metric-sub">Connecting signaling...</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Cluster Capacity</span>
+        <span id="metric-capacity" class="metric-value">0 MB</span>
+        <span id="metric-free" class="metric-sub">0 MB free across pool</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Storage Used</span>
+        <span id="metric-used" class="metric-value">0 B</span>
+        <span id="metric-chunks" class="metric-sub">0 unique chunk(s)</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Replication Mode</span>
+        <span id="metric-mode" class="metric-value small">Full Mirror</span>
+        <span id="metric-mode-sub" class="metric-sub">Any 1 device can serve all</span>
+      </div>
+    </section>
+
+    <!-- Main Content -->
+    <main class="main-grid">
+      <!-- Left Column: Upload & Files -->
+      <div class="col-primary">
+        <section class="card upload-card">
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <input id="file-input" type="file" multiple hidden />
+            <div class="dropzone-icon" aria-hidden="true">↑</div>
+            <div class="dropzone-title">Drop files here or <button id="browse-btn" type="button" class="link-btn">browse</button></div>
+            <div class="dropzone-hint">Files are split into 128 KB SHA-256 chunks and replicated directly over WebRTC P2P. Nothing is stored on the server.</div>
+          </div>
+
+          <div id="upload-progress-wrap" class="progress-wrap hidden">
+            <div class="progress-meta">
+              <span id="upload-progress-label">Preparing...</span>
+              <span id="upload-progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="upload-progress-bar" class="progress-bar" style="width: 0%"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Stored Files <span id="files-count" class="pill">0</span></h2>
+            <div class="card-actions">
+              <button id="heal-btn" class="btn btn-ghost btn-sm" title="Trigger replica reconciliation">Sync / Heal</button>
+            </div>
+          </div>
+
+          <div id="files-empty" class="empty-state">
+            No files in this storage pool yet. Upload a file above — open this same link on another device or tab to watch it replicate in real time.
+          </div>
+
+          <div id="files-list" class="files-list"></div>
+        </section>
+      </div>
+
+      <!-- Right Column: Devices, Settings, Activity -->
+      <aside class="col-side">
+        <section class="card">
+          <div class="card-header">
+            <h2>Connected Devices</h2>
+            <span id="online-pill" class="pill">1 online</span>
+          </div>
+          <div id="peers-list" class="peers-list"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>This Device Settings</h2>
+          </div>
+
+          <div class="form-group">
+            <label for="device-name-input">Device Name</label>
+            <div class="inline-input">
+              <input id="device-name-input" type="text" maxlength="48" />
+              <button id="save-name-btn" class="btn btn-ghost btn-sm">Save</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <div class="label-row">
+              <label for="quota-slider">Allocated Storage Quota</label>
+              <span id="quota-value" class="mono">256 MB</span>
+            </div>
+            <input id="quota-slider" type="range" min="10" max="4096" step="10" value="256" />
+          </div>
+
+          <div class="form-group">
+            <label for="mode-select">Distribution Strategy</label>
+            <select id="mode-select">
+              <option value="mirror">Full Mirror (1 surviving device has all files)</option>
+              <option value="balanced">Capacity-Weighted (distribute by free space)</option>
+            </select>
+          </div>
+
+          <button id="wipe-btn" class="btn btn-danger-ghost btn-sm full-width">Clear Local Cache on This Device</button>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Live P2P Activity</h2>
+            <button id="clear-log-btn" class="btn btn-ghost btn-sm">Clear</button>
+          </div>
+          <div id="activity-log" class="activity-log"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Preview Modal -->
+  <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div>
+          <h3 id="preview-title">File Preview</h3>
+          <p id="preview-meta" class="modal-meta"></p>
+        </div>
+        <div class="modal-actions">
+          <button id="preview-download-btn" class="btn btn-primary btn-sm">Download</button>
+          <button id="preview-close-btn" class="btn btn-ghost btn-sm">Close</button>
+        </div>
+      </div>
+      <div id="preview-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- QR Connect Modal -->
+  <div id="qr-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="qr-title">Connect Another Device</h3>
+          <p class="modal-meta">Scan with your phone camera on the same Wi-Fi (or share your tunnel HTTPS URL).</p>
+        </div>
+        <div class="modal-actions">
+          <button id="qr-close-btn" class="btn btn-ghost btn-sm">Close</button>
+        </div>
+      </div>
+      <div class="modal-body qr-body">
+        <div id="qr-svg-wrap" class="qr-svg-wrap"></div>
+        <div class="qr-url-row">
+          <input id="qr-url-input" type="text" readonly class="mono" />
+          <button id="qr-copy-btn" class="btn btn-primary btn-sm">Copy</button>
+        </div>
+        <div class="qr-note">
+          <strong>Remote (4G/5G / different Wi-Fi):</strong> Run <code>cloudflared tunnel --url http://localhost:3000</code> and open the generated <code>https://</code> link.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

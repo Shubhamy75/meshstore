@@ -1,0 +1,12 @@
+{
+  "name": "meshstore",
+  "version": "1.0.0",
+  "description": "Zero-install WebRTC P2P distributed storage mesh with capacity-weighted replication and auto-healing.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
