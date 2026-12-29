@@ -77,6 +77,24 @@ function getInitialRoom() {
   return 'default';
 }
 
+function showToast(message, level = 'info') {
+  let container = document.getElementById('toast-container');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toast-container';
+    container.className = 'toast-container';
+    document.body.appendChild(container);
+  }
+  const el = document.createElement('div');
+  el.className = `toast toast-${level}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.classList.add('toast-out');
+    setTimeout(() => el.remove(), 220);
+  }, 3200);
+}
+
 function appendLog({ time, message, level }) {
   const div = document.createElement('div');
   div.className = `log-entry ${level || 'info'}`;
@@ -87,6 +105,10 @@ function appendLog({ time, message, level }) {
   // Keep log bounded
   while (els.activityLog.children.length > 80) {
     els.activityLog.removeChild(els.activityLog.lastChild);
+  }
+
+  if (level === 'error') {
+    showToast(message, 'error');
   }
 }
 
@@ -174,18 +196,22 @@ function render(snapshot) {
   els.filesList.innerHTML = files
     .map((f) => {
       let badgeClass = 'badge-healthy';
-      let badgeLabel = `${f.avgReplicas.toFixed(1)}x Healthy`;
+      let badgeLabel = `${f.avgReplicas.toFixed(1)}x · Safe`;
       if (f.status === 'single-copy') {
         badgeClass = 'badge-single';
-        badgeLabel = '1.0x Single Copy';
+        badgeLabel = '1 copy · Single device';
       } else if (f.status === 'degraded') {
         badgeClass = 'badge-degraded';
-        badgeLabel = `${f.availabilityPct}% Degraded`;
+        badgeLabel = `${f.availabilityPct}% · Reconnect to heal`;
       } else if (f.status === 'offline') {
         badgeClass = 'badge-offline';
-        badgeLabel = 'Offline (no peer has chunks)';
+        badgeLabel = 'Offline · Open source device';
       }
 
+      const isOffline = f.status === 'offline';
+      const savedPct = f.compression === 'gzip' && f.storedSize && f.size
+        ? Math.round((1 - f.storedSize / f.size) * 100)
+        : 0;
       const holdersText = f.holders.length > 0 ? f.holders.join(', ') : 'none online';
       return `
         <div class="file-row" data-file-id="${escapeHtml(f.id)}">
@@ -193,15 +219,15 @@ function render(snapshot) {
             <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
             <div class="file-meta">
               <span>${formatBytes(f.size)}</span>
+              ${savedPct > 0 ? `<span class="badge badge-healthy">gzip −${savedPct}%</span>` : ''}
               <span>${f.chunkCount} chunk(s)</span>
               <span class="badge ${badgeClass}">${badgeLabel}</span>
-              ${f.isSeeded ? '<span class="badge badge-single">Direct Seed · 0 B cached</span>' : ''}
               <span>On: ${escapeHtml(holdersText)}</span>
             </div>
           </div>
           <div class="file-actions">
-            <button class="btn btn-ghost btn-sm" data-action="view">View</button>
-            <button class="btn btn-primary btn-sm" data-action="download">Download</button>
+            <button class="btn btn-ghost btn-sm" data-action="view" ${isOffline ? 'disabled title="Open the device holding this file first"' : ''}>View</button>
+            <button class="btn btn-primary btn-sm" data-action="download" ${isOffline ? 'disabled title="Open the device holding this file first"' : ''}>Download</button>
             <button class="btn btn-danger-ghost btn-sm" data-action="delete">Delete</button>
           </div>
         </div>
@@ -225,9 +251,10 @@ async function handleFiles(fileList) {
     const file = files[i];
     try {
       await node.uploadFile(file, ({ phase, progress }) => {
-        const label = phase === 'hashing' ? `Hashing ${file.name}...` : `Distributing ${file.name} via P2P...`;
+        const label = phase === 'hashing' ? `Compressing & preparing ${file.name}...` : `Uploading ${file.name} (${i + 1}/${files.length})...`;
         setProgress(label, progress);
       });
+      showToast(`Uploaded ${file.name}`, 'success');
     } catch (err) {
       appendLog({ time: new Date(), message: `Upload failed: ${err.message}`, level: 'error' });
     }
