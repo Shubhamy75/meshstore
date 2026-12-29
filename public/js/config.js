@@ -2,8 +2,8 @@ export const CONFIG = {
   // 128 KB chunks balance WebRTC DataChannel frame safety across all browsers & deduplication granularity
   CHUNK_SIZE: 128 * 1024,
 
-  // WebRTC binary sub-frame size (64 KB stays safe for SCTP while doubling LAN throughput)
-  FRAME_SIZE: 64 * 1024,
+  // WebRTC binary sub-frame size (60 KB leaves headroom for frame header under 64 KB SCTP limit)
+  FRAME_SIZE: 60 * 1024,
 
   // Max concurrent buffered bytes on a DataChannel before backpressure pause (4 MB fills LAN pipe)
   MAX_BUFFERED_BYTES: 4 * 1024 * 1024,

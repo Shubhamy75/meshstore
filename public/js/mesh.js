@@ -268,6 +268,12 @@ export class MeshStoreNode {
 
       ws.onopen = () => {
         this.wsConnected = true;
+        clearInterval(this.wsPingTimer);
+        this.wsPingTimer = setInterval(() => {
+          if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 20000);
         ws.send(JSON.stringify({
           type: 'join',
           room: this.room,
@@ -291,6 +297,7 @@ export class MeshStoreNode {
 
       ws.onclose = () => {
         this.wsConnected = false;
+        clearInterval(this.wsPingTimer);
         this.log('Signaling connection lost. Retrying in 2s...', 'warn');
         this.emitChange();
         if (!this.destroyed) {
@@ -326,14 +333,19 @@ export class MeshStoreNode {
     if (msg.type === 'welcome') {
       const list = msg.peers || [];
       const activeIds = new Set(list.map((p) => p.peerId));
-      for (const peerId of Array.from(this.peers.keys())) {
-        if (!activeIds.has(peerId)) {
+      for (const [peerId, existing] of Array.from(this.peers.entries())) {
+        const dcOpen = existing.dc && existing.dc.readyState === 'open';
+        if (!activeIds.has(peerId) && !dcOpen) {
           this._removePeer(peerId, true);
         }
       }
       this.log(`Joined room "${msg.room}" — ${list.length + 1} device(s) online.`);
       for (const p of list) {
-        if (this.peers.has(p.peerId)) {
+        const existing = this.peers.get(p.peerId);
+        if (existing) {
+          if (p.name) existing.name = p.name;
+          if (p.meta) existing.meta = { ...existing.meta, ...p.meta };
+          if (existing.dc && existing.dc.readyState === 'open') continue;
           this._removePeer(p.peerId, true);
         }
         this._ensurePeer(p.peerId, p.name, p.meta, true);
@@ -345,7 +357,14 @@ export class MeshStoreNode {
     if (msg.type === 'peer-joined') {
       const p = msg.peer;
       if (p && p.peerId !== this.peerId) {
-        if (this.peers.has(p.peerId)) {
+        const existing = this.peers.get(p.peerId);
+        if (existing) {
+          if (p.name) existing.name = p.name;
+          if (p.meta) existing.meta = { ...existing.meta, ...p.meta };
+          if (existing.dc && existing.dc.readyState === 'open') {
+            this.emitChange();
+            return;
+          }
           this._removePeer(p.peerId, true);
         }
         this.log(`Device joined: ${p.name} (${p.peerId.slice(-4)})`, 'info');
@@ -577,6 +596,7 @@ export class MeshStoreNode {
   }
 
   _activateRelayTransport(entry) {
+    if (entry.dc && entry.dc.readyState === 'open') return;
     if (entry.transport === 'relay' || entry.transport === 'webrtc') return;
     entry.transport = 'relay';
     entry.state = 'open';
