@@ -211,3 +211,63 @@ export async function decompressBlob(blob, mime = 'application/octet-stream') {
   const raw = await new Response(stream).arrayBuffer();
   return new Blob([raw], { type: mime || 'application/octet-stream' });
 }
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function derivePasswordKey(password, saltBytes) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Password encryption requires HTTPS or localhost.');
+  }
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+/**
+ * Encrypt a Blob with AES-256-GCM using a password. Returns { blob, salt } (12-byte IV prepended).
+ */
+export async function encryptWithPassword(blob, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await derivePasswordKey(password, salt);
+  const plain = await blob.arrayBuffer();
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const out = new Uint8Array(iv.length + cipher.length);
+  out.set(iv, 0);
+  out.set(cipher, iv.length);
+  return { blob: new Blob([out], { type: 'application/octet-stream' }), salt: bytesToBase64(salt) };
+}
+
+/**
+ * Decrypt a password-protected Blob (12-byte IV prepended). Throws on wrong password.
+ */
+export async function decryptWithPassword(blob, password, saltB64, mime = 'application/octet-stream') {
+  const salt = base64ToBytes(saltB64);
+  const key = await derivePasswordKey(password, salt);
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const iv = buf.subarray(0, 12);
+  const cipher = buf.subarray(12);
+  try {
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher);
+    return new Blob([plain], { type: mime || 'application/octet-stream' });
+  } catch {
+    throw new Error('Wrong password or corrupted encrypted file.');
+  }
+}

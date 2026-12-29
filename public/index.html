@@ -65,9 +65,15 @@
         <section class="card upload-card">
           <div id="dropzone" class="dropzone" tabindex="0">
             <input id="file-input" type="file" multiple hidden />
+            <input id="folder-input" type="file" webkitdirectory directory multiple hidden />
             <div class="dropzone-icon" aria-hidden="true">↑</div>
-            <div class="dropzone-title">Drop files here or <button id="browse-btn" type="button" class="link-btn">browse</button></div>
-            <div class="dropzone-hint">Files are split into 128 KB SHA-256 chunks and replicated directly over WebRTC P2P. Nothing is stored on the server.</div>
+            <div class="dropzone-title">Drop files here, <button id="browse-btn" type="button" class="link-btn">browse files</button>, or <button id="folder-btn" type="button" class="link-btn">add folder</button></div>
+            <div class="dropzone-hint">Files are compressed (when smaller), split into 128 KB SHA-256 chunks, and replicated over WebRTC P2P. Nothing is stored on the server.</div>
+          </div>
+
+          <div class="upload-opts">
+            <input id="upload-folder-input" type="text" placeholder="Folder (optional, e.g. Photos/2026)" maxlength="80" />
+            <input id="upload-password-input" type="password" placeholder="Password protect (optional)" autocomplete="new-password" />
           </div>
 
           <div id="upload-progress-wrap" class="progress-wrap hidden">

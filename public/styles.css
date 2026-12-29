@@ -754,6 +754,47 @@ input[type="range"] {
   cursor: not-allowed;
 }
 
+/* Upload folder & password row */
+.upload-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.upload-opts input {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.upload-opts input:focus {
+  border-color: var(--accent);
+}
+
+.folder-chip {
+  cursor: pointer;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: #c7d2fe;
+}
+
+.badge-lock {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+@media (max-width: 560px) {
+  .upload-opts {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Toast notifications */
 .toast-container {
   position: fixed;

@@ -1,6 +1,6 @@
 import { CONFIG, randomId, detectDeviceName } from './config.js';
 import { LocalStorageEngine } from './storage.js';
-import { streamFileChunks, verifyChunk, reassembleBlob, compressIfSmaller, decompressBlob } from './chunker.js';
+import { streamFileChunks, verifyChunk, reassembleBlob, compressIfSmaller, decompressBlob, encryptWithPassword, decryptWithPassword } from './chunker.js';
 
 const BINARY_KIND_RESPONSE = 1;
 const BINARY_KIND_PUT = 2;
@@ -1213,25 +1213,35 @@ export class MeshStoreNode {
 
   // --- File Operations ---
 
-  async uploadFile(file, onProgress) {
+  async uploadFile(file, onProgress, opts = {}) {
     if (!file) return null;
     await this._acquireWakeLock();
     try {
-      return await this._uploadFileInner(file, onProgress);
+      return await this._uploadFileInner(file, onProgress, opts);
     } finally {
       this._releaseWakeLock();
     }
   }
 
-  async _uploadFileInner(file, onProgress) {
-
+  async _uploadFileInner(file, onProgress, opts = {}) {
     const fileId = randomId('file');
-    const { blob: payloadBlob, compression } = await compressIfSmaller(file);
+    let { blob: payloadBlob, compression } = await compressIfSmaller(file);
+    let encrypted = false;
+    let encSalt = null;
+    const password = typeof opts.password === 'string' ? opts.password.trim() : '';
+    if (password) {
+      const enc = await encryptWithPassword(payloadBlob, password);
+      payloadBlob = enc.blob;
+      encSalt = enc.salt;
+      encrypted = true;
+    }
+    const folder = typeof opts.folder === 'string' ? opts.folder.replace(/^\/+|\/+$/g, '').trim() : '';
     const totalChunks = Math.max(1, Math.ceil(payloadBlob.size / CONFIG.CHUNK_SIZE));
     const compressNote = compression
       ? ` — gzip compressed ${file.size} B → ${payloadBlob.size} B (${Math.round((1 - payloadBlob.size / file.size) * 100)}% saved)`
       : '';
-    this.log(`Uploading "${file.name}" (${payloadBlob.size} B, ${totalChunks} chunk${totalChunks === 1 ? '' : 's'}${compressNote})...`);
+    const encNote = encrypted ? ' [password-encrypted]' : '';
+    this.log(`Uploading "${file.name}" (${payloadBlob.size} B, ${totalChunks} chunk${totalChunks === 1 ? '' : 's'}${compressNote}${encNote})...`);
 
     // Register file handle so this device can serve chunks if local quota is full
     this.seededFiles.set(fileId, payloadBlob);
@@ -1299,9 +1309,12 @@ export class MeshStoreNode {
     const record = {
       id: fileId,
       name: file.name,
+      folder,
       size: file.size,
       storedSize: payloadBlob.size,
       compression: compression || null,
+      encrypted,
+      encSalt,
       mime: file.type || 'application/octet-stream',
       chunkHashes,
       updatedAt: Date.now(),
@@ -1332,16 +1345,16 @@ export class MeshStoreNode {
     return record;
   }
 
-  async retrieveFile(fileId, onProgress) {
+  async retrieveFile(fileId, onProgress, password = '') {
     await this._acquireWakeLock();
     try {
-      return await this._retrieveFileInner(fileId, onProgress);
+      return await this._retrieveFileInner(fileId, onProgress, password);
     } finally {
       this._releaseWakeLock();
     }
   }
 
-  async _retrieveFileInner(fileId, onProgress) {
+  async _retrieveFileInner(fileId, onProgress, password = '') {
     const record = this.manifest.get(fileId);
     if (!record || record.deleted) {
       throw new Error('File not found or has been deleted.');
@@ -1409,7 +1422,13 @@ export class MeshStoreNode {
     const workers = Array.from({ length: Math.min(CONCURRENCY, hashes.length) }, () => worker());
     await Promise.all(workers);
 
-    let blob = reassembleBlob(buffers, record.compression === 'gzip' ? 'application/gzip' : record.mime);
+    let blob = reassembleBlob(buffers, record.encrypted ? 'application/octet-stream' : (record.compression === 'gzip' ? 'application/gzip' : record.mime));
+    if (record.encrypted) {
+      if (!password) {
+        throw new Error('Password required to open this file.');
+      }
+      blob = await decryptWithPassword(blob, password, record.encSalt, record.compression === 'gzip' ? 'application/gzip' : record.mime);
+    }
     if (record.compression === 'gzip') {
       blob = await decompressBlob(blob, record.mime);
     }

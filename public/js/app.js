@@ -21,7 +21,11 @@ const els = {
   metricModeSub: $('metric-mode-sub'),
   dropzone: $('dropzone'),
   browseBtn: $('browse-btn'),
+  folderBtn: $('folder-btn'),
   fileInput: $('file-input'),
+  folderInput: $('folder-input'),
+  uploadFolderInput: $('upload-folder-input'),
+  uploadPasswordInput: $('upload-password-input'),
   progressWrap: $('upload-progress-wrap'),
   progressLabel: $('upload-progress-label'),
   progressPct: $('upload-progress-pct'),
@@ -212,12 +216,20 @@ function render(snapshot) {
       const savedPct = f.compression === 'gzip' && f.storedSize && f.size
         ? Math.round((1 - f.storedSize / f.size) * 100)
         : 0;
+      const folderBadge = f.folder
+        ? `<span class="badge folder-chip" data-folder="${escapeHtml(f.folder)}">📁 ${escapeHtml(f.folder)}</span>`
+        : '';
+      const lockBadge = f.encrypted
+        ? '<span class="badge badge-lock">🔒 Protected</span>'
+        : '';
       const holdersText = f.holders.length > 0 ? f.holders.join(', ') : 'none online';
       return `
-        <div class="file-row" data-file-id="${escapeHtml(f.id)}">
+        <div class="file-row" data-file-id="${escapeHtml(f.id)}" data-encrypted="${f.encrypted ? '1' : '0'}">
           <div class="file-info">
             <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
             <div class="file-meta">
+              ${folderBadge}
+              ${lockBadge}
               <span>${formatBytes(f.size)}</span>
               ${savedPct > 0 ? `<span class="badge badge-healthy">gzip −${savedPct}%</span>` : ''}
               <span>${f.chunkCount} chunk(s)</span>
@@ -247,13 +259,23 @@ async function handleFiles(fileList) {
   const files = Array.from(fileList || []);
   if (files.length === 0) return;
 
+  const customFolder = (els.uploadFolderInput?.value || '').replace(/^\/+|\/+$/g, '').trim();
+  const password = (els.uploadPasswordInput?.value || '').trim();
+
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
+    const rel = file.webkitRelativePath || '';
+    const relFolder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const folder = relFolder || customFolder;
     try {
-      await node.uploadFile(file, ({ phase, progress }) => {
-        const label = phase === 'hashing' ? `Compressing & preparing ${file.name}...` : `Uploading ${file.name} (${i + 1}/${files.length})...`;
-        setProgress(label, progress);
-      });
+      await node.uploadFile(
+        file,
+        ({ phase, progress }) => {
+          const label = phase === 'hashing' ? `Compressing & preparing ${file.name}...` : `Uploading ${file.name} (${i + 1}/${files.length})...`;
+          setProgress(label, progress);
+        },
+        { folder, password }
+      );
       showToast(`Uploaded ${file.name}`, 'success');
     } catch (err) {
       appendLog({ time: new Date(), message: `Upload failed: ${err.message}`, level: 'error' });
@@ -265,6 +287,16 @@ async function handleFiles(fileList) {
 els.browseBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   els.fileInput.click();
+});
+
+els.folderBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  els.folderInput?.click();
+});
+
+els.folderInput?.addEventListener('change', (e) => {
+  handleFiles(e.target.files);
+  e.target.value = '';
 });
 
 els.dropzone.addEventListener('click', () => els.fileInput.click());
@@ -307,11 +339,18 @@ els.filesList.addEventListener('click', async (e) => {
   }
 
   if (action === 'download') {
+    const isEncrypted = row.dataset.encrypted === '1';
+    let password = '';
+    if (isEncrypted) {
+      const entered = prompt('Enter password to decrypt and download this file:');
+      if (entered === null) return;
+      password = entered.trim();
+    }
     try {
       btn.disabled = true;
       const { blob, record, sources } = await node.retrieveFile(fileId, (ratio) => {
         setProgress(`Fetching chunks...`, ratio);
-      });
+      }, password);
       hideProgress();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -333,11 +372,18 @@ els.filesList.addEventListener('click', async (e) => {
   }
 
   if (action === 'view') {
+    const isEncrypted = row.dataset.encrypted === '1';
+    let password = '';
+    if (isEncrypted) {
+      const entered = prompt('Enter password to unlock and preview this file:');
+      if (entered === null) return;
+      password = entered.trim();
+    }
     try {
       btn.disabled = true;
       const { blob, record, sources } = await node.retrieveFile(fileId, (ratio) => {
         setProgress(`Loading preview...`, ratio);
-      });
+      }, password);
       hideProgress();
       openPreview(record, blob, sources);
     } catch (err) {
