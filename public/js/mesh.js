@@ -432,10 +432,18 @@ export class MeshStoreNode {
     };
 
     pc.onconnectionstatechange = () => {
+      if (this.peers.get(peerId) !== entry) return;
+      if (entry.transport === 'relay') return;
       const st = pc.connectionState;
       if (st === 'failed' || st === 'closed') {
-        this._removePeer(peerId);
-      } else if (st === 'disconnected') {
+        if (this.wsConnected) {
+          clearTimeout(entry.relayTimer);
+          entry.transport = 'none';
+          this._activateRelayTransport(entry);
+        } else {
+          this._removePeer(peerId);
+        }
+      } else if (st === 'disconnected' && entry.transport === 'webrtc') {
         entry.state = 'connecting';
         this.emitChange();
       }
@@ -537,7 +545,15 @@ export class MeshStoreNode {
     };
 
     dc.onclose = () => {
-      this._removePeer(entry.peerId);
+      if (this.peers.get(entry.peerId) !== entry) return;
+      if (entry.transport === 'relay') return;
+      if (this.wsConnected) {
+        clearTimeout(entry.relayTimer);
+        entry.transport = 'none';
+        this._activateRelayTransport(entry);
+      } else {
+        this._removePeer(entry.peerId);
+      }
     };
 
     dc.onerror = () => {
