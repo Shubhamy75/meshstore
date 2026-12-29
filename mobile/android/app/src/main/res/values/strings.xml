@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MeshStore</string>
+    <string name="title_activity_main">MeshStore</string>
+    <string name="package_name">com.meshstore.app</string>
+    <string name="custom_url_scheme">com.meshstore.app</string>
+</resources>
