@@ -384,7 +384,8 @@ export class MeshStoreNode {
       const from = msg.from;
       if (!from || !msg.payload) return;
       const entry = this._ensurePeer(from, `Peer-${from.slice(-4)}`, {}, false);
-      if (entry.transport !== 'relay') {
+      const dcOpen = entry.dc && entry.dc.readyState === 'open';
+      if (!dcOpen && entry.transport !== 'relay') {
         clearTimeout(entry.relayTimer);
         entry.transport = 'none';
         this._activateRelayTransport(entry);
@@ -1197,44 +1198,68 @@ export class MeshStoreNode {
     }
 
     const hashes = record.chunkHashes || [];
-    const buffers = [];
+    const buffers = new Array(hashes.length);
     const sources = new Map(); // deviceName -> chunk count
+    let completed = 0;
 
-    for (let i = 0; i < hashes.length; i++) {
-      const hash = hashes[i];
-      let data = null;
-      let sourceName = `${this.deviceName} (local)`;
+    // Fetch chunks with bounded parallelism (much faster for preview & download)
+    const CONCURRENCY = 4;
+    let nextIndex = 0;
 
-      const localFound = await this.getLocalOrSeededChunk(hash);
-      if (localFound) {
-        data = localFound.data;
-        sourceName = localFound.fromSeed ? `${this.deviceName} (direct disk)` : `${this.deviceName} (local)`;
-      } else {
-        const fetched = await this._fetchChunkFromAnyPeer(hash);
-        data = fetched.data;
-        sourceName = fetched.fromPeer;
+    const worker = async () => {
+      while (nextIndex < hashes.length) {
+        const i = nextIndex++;
+        const hash = hashes[i];
+        let data = null;
+        let sourceName = `${this.deviceName} (local)`;
 
-        // Opportunistically cache locally if mirror mode and quota allows
-        const freeBytes = Math.max(0, this.quotaBytes - this.storage.usedBytes);
-        if (this.replicationMode === 'mirror' && data.byteLength <= freeBytes) {
-          await this.storage.putChunk(hash, data);
-          this._broadcastDC({
-            type: 'chunk-have',
-            hash,
-            size: data.byteLength,
-            usedBytes: this.storage.usedBytes,
-            chunkCount: this.getAnnouncedChunkHashes().length,
-          });
+        const localFound = await this.getLocalOrSeededChunk(hash);
+        if (localFound) {
+          data = localFound.data;
+          sourceName = localFound.fromSeed ? `${this.deviceName} (direct disk)` : `${this.deviceName} (local)`;
+        } else {
+          let fetched;
+          try {
+            fetched = await this._fetchChunkFromAnyPeer(hash);
+          } catch {
+            // One quick retry on transient timeout/jitter
+            fetched = await this._fetchChunkFromAnyPeer(hash);
+          }
+          data = fetched.data;
+          sourceName = fetched.fromPeer;
+
+          // Opportunistically cache locally if mirror mode and quota allows
+          if (!this.storage.hasChunk(hash)) {
+            const freeBytes = Math.max(0, this.quotaBytes - this.storage.usedBytes);
+            if (this.replicationMode === 'mirror' && data.byteLength <= freeBytes) {
+              try {
+                await this.storage.putChunk(hash, data);
+                this._broadcastDC({
+                  type: 'chunk-have',
+                  hash,
+                  size: data.byteLength,
+                  usedBytes: this.storage.usedBytes,
+                  chunkCount: this.getAnnouncedChunkHashes().length,
+                });
+              } catch {
+                // ignore cache write failure; download still succeeds
+              }
+            }
+          }
+        }
+
+        buffers[i] = data;
+        sources.set(sourceName, (sources.get(sourceName) || 0) + 1);
+        completed++;
+
+        if (onProgress) {
+          onProgress(completed / hashes.length);
         }
       }
+    };
 
-      buffers.push(data);
-      sources.set(sourceName, (sources.get(sourceName) || 0) + 1);
-
-      if (onProgress) {
-        onProgress((i + 1) / hashes.length);
-      }
-    }
+    const workers = Array.from({ length: Math.min(CONCURRENCY, hashes.length) }, () => worker());
+    await Promise.all(workers);
 
     const blob = reassembleBlob(buffers, record.mime);
     return {
